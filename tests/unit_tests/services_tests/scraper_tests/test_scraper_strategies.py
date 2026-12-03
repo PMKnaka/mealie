@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Any
 
@@ -5,7 +6,49 @@ import pytest
 from recipe_scrapers import scrape_html
 
 from mealie.lang.providers import get_locale_provider
-from mealie.services.scraper.scraper_strategies import RecipeScraperPackage, prefer_structured_instructions
+from mealie.services.scraper.scraper_strategies import (
+    FrenchCookingAcademyScraper,
+    RecipeScraperPackage,
+    prefer_structured_instructions,
+)
+
+
+def test_french_cooking_academy_plain_html_recipe():
+    html = """<h1 class="entry-title">PERFECT crêpes</h1>
+    <div class="sqs-html-content"><h3>INGREDIENTS</h3>
+    <p>Makes 15 crêpes, using a 26 cm pan</p>
+    <p>225 g plain flour<br>2 g salt<br>3 whole eggs</p></div>
+    <div class="sqs-html-content"><h3>Method</h3><ol>
+    <li><p>Sift the flour.</p></li><li><p>Whisk in the eggs.</p></li>
+    </ol></div>"""
+    scraper = FrenchCookingAcademyScraper(
+        "https://www.thefrenchcookingacademy.com/recipes/french-best-recipe-for-crepes",
+        get_locale_provider(),
+        repos=None,  # type: ignore[arg-type]
+        raw_html=html,
+    )
+
+    assert scraper.can_scrape()
+    recipe, _ = asyncio.run(scraper.parse())
+    assert recipe is not None
+    assert recipe.name == "PERFECT crêpes"
+    assert [ingredient.note for ingredient in recipe.recipe_ingredient] == [
+        "225 g plain flour",
+        "2 g salt",
+        "3 whole eggs",
+    ]
+    assert [step.text for step in recipe.recipe_instructions] == ["Sift the flour.", "Whisk in the eggs."]
+
+
+def test_french_cooking_academy_skips_other_hosts():
+    scraper = FrenchCookingAcademyScraper(
+        "https://example.com/recipes/french-best-recipe-for-crepes",
+        get_locale_provider(),
+        repos=None,  # type: ignore[arg-type]
+        raw_html="<h3>INGREDIENTS</h3>",
+    )
+    assert not scraper.can_scrape()
+
 
 SECTIONED_RECIPE = {
     "@context": "https://schema.org/",

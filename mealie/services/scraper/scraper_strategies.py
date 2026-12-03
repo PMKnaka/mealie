@@ -4,7 +4,9 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
+from bs4 import BeautifulSoup
 from fastapi import HTTPException, status
 
 if TYPE_CHECKING:
@@ -161,6 +163,48 @@ class ABCScraperStrategy(ABC):
             RecipeDraft: RecipeDraft object.
         """
         ...
+
+
+class FrenchCookingAcademyScraper(ABCScraperStrategy):
+    """Read recipe text from this site's Squarespace ingredient and method blocks."""
+
+    def can_scrape(self) -> bool:
+        parsed = urlparse(self.resource_url)
+        return parsed.hostname == "www.thefrenchcookingacademy.com" and parsed.path.startswith("/recipes/")
+
+    async def get_html(self, url: str) -> str:
+        return self.raw_html or await safe_scrape_html(url)
+
+    async def parse(self, on_progress: Callable[[str], Awaitable[None]] | None = None):
+        soup = BeautifulSoup(await self.get_html(self.resource_url), "html.parser")
+        title = soup.select_one("h1.entry-title")
+        ingredients = []
+        steps = []
+
+        for block in soup.select(".sqs-html-content"):
+            heading = block.find("h3")
+            if not heading:
+                continue
+            if heading.get_text(strip=True).casefold() == "ingredients":
+                for paragraph in block.find_all("p"):
+                    if paragraph.find("br"):
+                        ingredients = [line.strip() for line in paragraph.get_text("\n").splitlines() if line.strip()]
+                        break
+            elif heading.get_text(strip=True).casefold() == "method":
+                steps = [item.get_text(" ", strip=True) for item in block.select("ol > li")]
+
+        if not title or not ingredients or not steps:
+            return None, None
+
+        return (
+            RecipeDraft(
+                name=title.get_text(" ", strip=True),
+                recipe_ingredient=[RecipeIngredient(note=line) for line in ingredients],
+                recipe_instructions=[RecipeStep(text=step) for step in steps],
+                org_url=self.resource_url,
+            ),
+            ScrapedExtras(),
+        )
 
 
 class RecipeScraperPackage(ABCScraperStrategy):
